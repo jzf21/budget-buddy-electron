@@ -9,7 +9,7 @@
  * `./src/main.js` using webpack. This gives us some performance wins.
  */
 import path from 'path';
-import { app, BrowserWindow, shell, ipcMain } from 'electron';
+import { app, BrowserWindow, shell, ipcMain, Tray, Menu, screen } from 'electron';
 import { autoUpdater } from 'electron-updater';
 import log from 'electron-log';
 import MenuBuilder from './menu';
@@ -24,6 +24,7 @@ class AppUpdater {
 }
 
 let mainWindow: BrowserWindow | null = null;
+let tray: Tray | null = null;
 
 ipcMain.on('ipc-example', async (event, arg) => {
   const msgTemplate = (pingPong: string) => `IPC test: ${pingPong}`;
@@ -56,6 +57,85 @@ const installExtensions = async () => {
     .catch(console.log);
 };
 
+const createTray = () => {
+  const RESOURCES_PATH = app.isPackaged
+    ? path.join(process.resourcesPath, 'assets')
+    : path.join(__dirname, '../../assets');
+
+  const getAssetPath = (...paths: string[]): string => {
+    return path.join(RESOURCES_PATH, ...paths);
+  };
+
+  // Create tray icon (use a smaller icon for better appearance in system tray)
+  const trayIconPath = process.platform === 'darwin' 
+    ? getAssetPath('icons', '16x16.png')  // macOS prefers 16x16 for menu bar
+    : getAssetPath('icons', '24x24.png'); // Windows/Linux can use slightly larger
+    
+  tray = new Tray(trayIconPath);
+  
+  tray.setToolTip('Electron React Boilerplate');
+  
+  // Toggle window on tray click
+  tray.on('click', () => {
+    if (mainWindow) {
+      if (mainWindow.isVisible()) {
+        mainWindow.hide();
+      } else {
+        showWindow();
+      }
+    }
+  });
+
+  // Create context menu for tray
+  const contextMenu = Menu.buildFromTemplate([
+    {
+      label: 'Show App',
+      click: () => {
+        showWindow();
+      },
+    },
+    {
+      label: 'Quit',
+      click: () => {
+        app.quit();
+      },
+    },
+  ]);
+  
+  tray.setContextMenu(contextMenu);
+};
+
+const showWindow = () => {
+  if (mainWindow) {
+    const bounds = tray?.getBounds();
+    const windowBounds = mainWindow.getBounds();
+    
+    if (bounds) {
+      // Position window near tray icon
+      let x = Math.round(bounds.x + (bounds.width / 2) - (windowBounds.width / 2));
+      let y = Math.round(bounds.y + bounds.height + 4);
+      
+      // Handle different platforms and screen boundaries
+      if (process.platform === 'darwin') {
+        y = Math.round(bounds.y + bounds.height + 4);
+      } else if (process.platform === 'win32') {
+        y = Math.round(bounds.y - windowBounds.height - 4);
+      }
+      
+      // Ensure window doesn't go off screen
+      const display = screen.getDisplayNearestPoint({ x: bounds.x, y: bounds.y });
+      
+      x = Math.max(display.workArea.x, Math.min(x, display.workArea.x + display.workArea.width - windowBounds.width));
+      y = Math.max(display.workArea.y, Math.min(y, display.workArea.y + display.workArea.height - windowBounds.height));
+      
+      mainWindow.setPosition(x, y, false);
+    }
+    
+    mainWindow.show();
+    mainWindow.focus();
+  }
+};
+
 const createWindow = async () => {
   if (isDebug) {
     await installExtensions();
@@ -71,9 +151,15 @@ const createWindow = async () => {
 
   mainWindow = new BrowserWindow({
     show: false,
-    width: 1024,
-    height: 728,
+    width: 370,
+    height: 750,
     icon: getAssetPath('icon.png'),
+    resizable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    transparent: true,
+    frame: false,
+    backgroundColor: 'rgba(5, 5, 5, 0)',
     webPreferences: {
       preload: app.isPackaged
         ? path.join(__dirname, 'preload.js')
@@ -87,15 +173,23 @@ const createWindow = async () => {
     if (!mainWindow) {
       throw new Error('"mainWindow" is not defined');
     }
-    if (process.env.START_MINIMIZED) {
-      mainWindow.minimize();
-    } else {
-      mainWindow.show();
-    }
+    // Don't show the window automatically for menubar apps
+    // if (process.env.START_MINIMIZED) {
+    //   mainWindow.minimize();
+    // } else {
+    //   mainWindow.show();
+    // }
   });
 
   mainWindow.on('closed', () => {
     mainWindow = null;
+  });
+
+  // Hide window when it loses focus (typical menubar behavior)
+  mainWindow.on('blur', () => {
+    if (mainWindow && !mainWindow.webContents.isDevToolsOpened()) {
+      mainWindow.hide();
+    }
   });
 
   const menuBuilder = new MenuBuilder(mainWindow);
@@ -110,6 +204,9 @@ const createWindow = async () => {
   // Remove this if your app does not use auto updates
   // eslint-disable-next-line
   new AppUpdater();
+
+  // Create system tray
+  createTray();
 };
 
 /**
@@ -117,12 +214,18 @@ const createWindow = async () => {
  */
 
 app.on('window-all-closed', () => {
-  // Respect the OSX convention of having the application in memory even
-  // after all windows have been closed
-  if (process.platform !== 'darwin') {
-    app.quit();
-  }
+  // For menubar apps, we usually don't quit when all windows are closed
+  // The app should continue running in the system tray
+  // Uncomment the next line if you want traditional behavior:
+  // if (process.platform !== 'darwin') {
+  //   app.quit();
+  // }
 });
+
+// Hide dock icon on macOS for a true menubar app experience
+if (process.platform === 'darwin') {
+  app.dock.hide();
+}
 
 app
   .whenReady()
@@ -131,7 +234,12 @@ app
     app.on('activate', () => {
       // On macOS it's common to re-create a window in the app when the
       // dock icon is clicked and there are no other windows open.
-      if (mainWindow === null) createWindow();
+      // However, for menubar apps, we might want to show the existing window instead
+      if (mainWindow === null) {
+        createWindow();
+      } else {
+        showWindow();
+      }
     });
   })
   .catch(console.log);

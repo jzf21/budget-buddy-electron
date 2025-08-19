@@ -71,7 +71,15 @@ const configuration: webpack.Configuration = {
             options: {
               modules: true,
               sourceMap: true,
-              importLoaders: 1,
+              importLoaders: 2,
+            },
+          },
+          {
+            loader: 'postcss-loader',
+            options: {
+              postcssOptions: {
+                config: path.resolve(__dirname, '../../postcss.config.js'),
+              },
             },
           },
           'sass-loader',
@@ -80,7 +88,19 @@ const configuration: webpack.Configuration = {
       },
       {
         test: /\.s?css$/,
-        use: ['style-loader', 'css-loader', 'sass-loader'],
+        use: [
+          'style-loader', 
+          'css-loader', 
+          {
+            loader: 'postcss-loader',
+            options: {
+              postcssOptions: {
+                config: path.resolve(__dirname, '../../postcss.config.js'),
+              },
+            },
+          },
+          'sass-loader'
+        ],
         exclude: /\.module\.s?(c|a)ss$/,
       },
       // Fonts
